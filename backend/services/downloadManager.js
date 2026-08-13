@@ -91,14 +91,14 @@ function parseInfoJson(jsonString) {
   };
 }
 
-// Fetch video info/metadata with fallback execution
+// Fetch video info/metadata with multi-client fallback execution
 export function getVideoInfo(url) {
   return new Promise((resolve, reject) => {
     const cookiesPath = path.join(__dirname, '../cookies.txt');
     const cookieArg = fs.existsSync(cookiesPath) ? `--cookies "${cookiesPath}"` : '';
 
-    // First attempt: Standard yt-dlp -j metadata dump
-    const cmd1 = `yt-dlp -j --no-warnings ${cookieArg} "${url}"`;
+    // Phase 1: Try iOS/Android client impersonation (bypasses age/sign-in restrictions)
+    const cmd1 = `yt-dlp -j --no-warnings --extractor-args "youtube:player_client=ios,android,web" ${cookieArg} "${url}"`;
 
     exec(cmd1, { maxBuffer: 10 * 1024 * 1024 }, (error1, stdout1, stderr1) => {
       if (!error1 && stdout1) {
@@ -107,8 +107,8 @@ export function getVideoInfo(url) {
         } catch (err) {}
       }
 
-      // Second attempt: Fallback with player client extractor args
-      const cmd2 = `yt-dlp -j --no-warnings --extractor-args "youtube:player_client=android,web" ${cookieArg} "${url}"`;
+      // Phase 2: Try TV HTML5 client
+      const cmd2 = `yt-dlp -j --no-warnings --extractor-args "youtube:player_client=tvhtml5,android" ${cookieArg} "${url}"`;
       exec(cmd2, { maxBuffer: 10 * 1024 * 1024 }, (error2, stdout2, stderr2) => {
         if (!error2 && stdout2) {
           try {
@@ -116,8 +116,18 @@ export function getVideoInfo(url) {
           } catch (err) {}
         }
         
-        const finalError = (stderr1 || stderr2 || error1?.message || error2?.message || 'Failed to fetch video information').trim();
-        reject(new Error(finalError));
+        // Phase 3: Clean standard attempt
+        const cmd3 = `yt-dlp -j --no-warnings ${cookieArg} "${url}"`;
+        exec(cmd3, { maxBuffer: 10 * 1024 * 1024 }, (error3, stdout3, stderr3) => {
+          if (!error3 && stdout3) {
+            try {
+              return resolve(parseInfoJson(stdout3));
+            } catch (err) {}
+          }
+
+          const finalError = (stderr1 || stderr2 || stderr3 || error1?.message || error2?.message || 'Failed to fetch video information').trim();
+          reject(new Error(finalError));
+        });
       });
     });
   });
@@ -146,6 +156,7 @@ export async function startDownload(downloadId) {
   const args = [
     '--newline',
     '--no-playlist',
+    '--extractor-args', 'youtube:player_client=ios,android,tvhtml5,web',
     '-o', outputTemplate,
   ];
 
